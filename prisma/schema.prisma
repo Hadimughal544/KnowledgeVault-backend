@@ -1,0 +1,54 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [vector]
+}
+
+enum DocumentStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model User {
+  id        String     @id @default(uuid())
+  email     String     @unique
+  password  String
+  name      String?
+  createdAt DateTime   @default(now())
+  documents Document[]
+}
+
+model Document {
+  id            String         @id @default(uuid())
+  name          String
+  originalName  String
+  mimeType      String
+  filePath      String
+  fileSize      Int            @default(0)
+  status        DocumentStatus @default(PENDING)
+  statusMessage String?
+  chunkCount    Int            @default(0)
+  userId        String
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chunks        Chunk[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+}
+
+model Chunk {
+  id         String                      @id @default(uuid())
+  content    String
+  chunkIndex Int
+  embedding  Unsupported("vector(768)")?
+  documentId String
+  document   Document                    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  createdAt  DateTime                    @default(now())
+
+  @@index([documentId])
+}
