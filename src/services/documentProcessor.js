@@ -1,4 +1,3 @@
-import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import prisma from '../prisma/client.js';
 import { extractText } from './textExtractor.js';
@@ -6,8 +5,9 @@ import { splitIntoChunks } from '../utils/chunker.js';
 import { generateEmbeddings } from './gemini.js';
 import { insertChunk } from './vectorSearch.js';
 import { getDocumentQueue } from '../config/queue.js';
+import { downloadFile } from './storage.js';
 
-export const processDocument = async (documentId, filePath) => {
+export const processDocument = async (documentId, storagePath) => {
   const document = await prisma.document.findUnique({ where: { id: documentId } });
   if (!document) throw new Error(`Document ${documentId} not found`);
 
@@ -17,7 +17,12 @@ export const processDocument = async (documentId, filePath) => {
   });
 
   try {
-    const text = await extractText(filePath, document.mimeType);
+    const buffer = await downloadFile(storagePath);
+    const text = await extractText({
+      buffer,
+      fileName: document.originalName,
+      mimeType: document.mimeType,
+    });
 
     if (!text || text.trim().length < 10) {
       throw new Error('Could not extract meaningful text from the document.');
@@ -81,11 +86,11 @@ export const processDocument = async (documentId, filePath) => {
   }
 };
 
-export const queueDocumentForProcessing = async (documentId, filePath) => {
+export const queueDocumentForProcessing = async (documentId, storagePath) => {
   const documentQueue = getDocumentQueue();
   await documentQueue.add(
     'process-document',
-    { documentId, filePath },
+    { documentId, filePath: storagePath },
     {
       attempts: 3,
       backoff: { type: 'exponential', delay: 5000 },
@@ -93,14 +98,4 @@ export const queueDocumentForProcessing = async (documentId, filePath) => {
       removeOnFail: false,
     }
   );
-};
-
-export const cleanupFile = (filePath) => {
-  try {
-    if (filePath && fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
-  } catch (err) {
-    console.error('File cleanup error:', err);
-  }
 };

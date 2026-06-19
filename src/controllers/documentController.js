@@ -1,7 +1,7 @@
-import fs from 'fs';
 import path from 'path';
 import prisma from '../prisma/client.js';
 import { queueDocumentForProcessing } from '../services/documentProcessor.js';
+import { uploadFile, deleteFile } from '../services/storage.js';
 
 const ALLOWED_MIMES = new Set([
   'application/pdf',
@@ -21,27 +21,44 @@ export const uploadDocument = async (req, res) => {
 
   const ext = path.extname(file.originalname).toLowerCase();
   if (!ALLOWED_MIMES.has(file.mimetype) && !ALLOWED_EXTENSIONS.has(ext)) {
-    fs.unlinkSync(file.path);
     return res.status(400).json({
       error: 'Unsupported file type. Allowed: PDF, DOCX, TXT, Markdown.',
     });
   }
 
+  let document = null;
+
   try {
-    const document = await prisma.document.create({
+    document = await prisma.document.create({
       data: {
         name: path.parse(file.originalname).name,
         originalName: file.originalname,
         mimeType: file.mimetype || 'application/octet-stream',
-        filePath: file.path,
+        filePath: '',
         fileSize: file.size,
         userId: req.userId,
         status: 'PENDING',
+        statusMessage: 'Uploading to storage...',
+      },
+    });
+
+    const storagePath = await uploadFile(
+      req.userId,
+      document.id,
+      file.originalname,
+      file.buffer,
+      file.mimetype
+    );
+
+    document = await prisma.document.update({
+      where: { id: document.id },
+      data: {
+        filePath: storagePath,
         statusMessage: 'Queued for processing...',
       },
     });
 
-    await queueDocumentForProcessing(document.id, file.path);
+    await queueDocumentForProcessing(document.id, storagePath);
 
     return res.status(201).json({
       message: 'Document uploaded and queued for processing.',
@@ -56,7 +73,16 @@ export const uploadDocument = async (req, res) => {
     });
   } catch (error) {
     console.error('Upload document error:', error);
-    if (file.path && fs.existsSync(file.path)) fs.unlinkSync(file.path);
+
+    if (document?.id) {
+      try {
+        if (document.filePath) await deleteFile(document.filePath);
+        await prisma.document.delete({ where: { id: document.id } });
+      } catch (cleanupError) {
+        console.error('Upload cleanup error:', cleanupError);
+      }
+    }
+
     return res.status(500).json({ error: 'Unable to upload document.' });
   }
 };
@@ -130,8 +156,12 @@ export const deleteDocument = async (req, res) => {
       return res.status(404).json({ error: 'Document not found.' });
     }
 
-    if (document.filePath && fs.existsSync(document.filePath)) {
-      fs.unlinkSync(document.filePath);
+    if (document.filePath) {
+      try {
+        await deleteFile(document.filePath);
+      } catch (storageError) {
+        console.error('Storage delete error:', storageError);
+      }
     }
 
     await prisma.document.delete({ where: { id } });

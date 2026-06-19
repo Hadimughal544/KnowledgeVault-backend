@@ -1,11 +1,9 @@
-import fs from 'fs';
 import path from 'path';
 import { PDFParse } from 'pdf-parse';
 import mammoth from 'mammoth';
 
-export const extractText = async (filePath, mimeType) => {
-  const ext = path.extname(filePath).toLowerCase();
-  const buffer = fs.readFileSync(filePath);
+export const extractText = async ({ buffer, fileName, mimeType }) => {
+  const ext = path.extname(fileName || '').toLowerCase();
 
   if (mimeType === 'application/pdf' || ext === '.pdf') {
     const parser = new PDFParse({ data: buffer });
